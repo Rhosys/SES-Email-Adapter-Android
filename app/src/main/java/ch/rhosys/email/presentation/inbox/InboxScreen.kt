@@ -1,6 +1,20 @@
 package ch.rhosys.email.presentation.inbox
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,14 +42,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -208,6 +219,8 @@ private fun InboxTabBar(selected: InboxTab, onSelect: (InboxTab) -> Unit) {
     }
 }
 
+private enum class SwipeReveal { Closed, StartOpen, EndOpen }
+
 /**
  * Swipe reveals a popup-style action row (archive / delay / delete / label),
  * matching decision #17. Long-press enters bulk multi-select (decision #19).
@@ -224,60 +237,84 @@ private fun InboxRow(
     onDelay: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    // Trigger the reveal at half the swipe distance instead of requiring a
-    // near-complete swipe before the action row becomes usable.
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { false },
-        positionalThreshold = { totalDistance -> totalDistance * 0.5f },
-    )
+    // Swiping past a few dp snaps the row open at a fixed offset exactly as
+    // wide as the action row, and it stays there until swiped back or tapped.
+    val density = LocalDensity.current
+    val actionsWidth = 216.dp // 4 × 48dp buttons + 2 × 12dp padding
+    val state = remember(density) {
+        val openPx = with(density) { actionsWidth.toPx() }
+        AnchoredDraggableState(
+            initialValue = SwipeReveal.Closed,
+            anchors = DraggableAnchors {
+                SwipeReveal.Closed at 0f
+                SwipeReveal.StartOpen at openPx
+                SwipeReveal.EndOpen at -openPx
+            },
+            positionalThreshold = { with(density) { 24.dp.toPx() } },
+            velocityThreshold = { with(density) { 125.dp.toPx() } },
+            snapAnimationSpec = tween(),
+            decayAnimationSpec = exponentialDecay(),
+        )
+    }
+    val scope = rememberCoroutineScope()
+    val close: () -> Unit = { scope.launch { state.animateTo(SwipeReveal.Closed) } }
     var showArchiveConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
-    SwipeToDismissBox(
-        state = dismissState,
-        backgroundContent = {
-            // Icons live at the edge the swipe is revealing them from: docked
-            // right when swiping left (EndToStart), left when swiping right
-            // (StartToEnd) — otherwise they stay hidden off-screen until the
-            // row is almost fully swiped open.
-            val revealingFromStart = dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+    LaunchedEffect(isSelectionMode) { if (isSelectionMode) state.snapTo(SwipeReveal.Closed) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        val offset = if (state.offset.isNaN()) 0f else state.offset
+        if (offset != 0f) {
+            // Actions sit on the side being revealed: left when swiping right,
+            // right when swiping left.
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = if (revealingFromStart) Arrangement.Start else Arrangement.End,
+                    .matchParentSize()
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                horizontalArrangement = if (offset > 0f) Arrangement.Start else Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { showArchiveConfirm = true }) {
-                    Icon(Icons.Filled.Archive, contentDescription = "Archive")
-                }
-                IconButton(onClick = onDelay) { Icon(Icons.Filled.Schedule, contentDescription = "Delay") }
-                IconButton(onClick = { /* label picker */ }) { Icon(Icons.Filled.Label, contentDescription = "Add label") }
-                Box {
-                    IconButton(onClick = { showOverflowMenu = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                Row(
+                    modifier = Modifier.width(actionsWidth).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { showArchiveConfirm = true }) {
+                        Icon(Icons.Filled.Archive, contentDescription = "Archive")
                     }
-                    DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Delete") },
-                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                showDeleteConfirm = true
-                            },
-                        )
+                    IconButton(onClick = { close(); onDelay() }) {
+                        Icon(Icons.Filled.Schedule, contentDescription = "Delay")
+                    }
+                    IconButton(onClick = { /* label picker */ }) { Icon(Icons.Filled.Label, contentDescription = "Add label") }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                        }
+                        DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showDeleteConfirm = true
+                                },
+                            )
+                        }
                     }
                 }
             }
-        },
-    ) {
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .offset { IntOffset(offset.roundToInt(), 0) }
+                .anchoredDraggable(state, Orientation.Horizontal, enabled = !isSelectionMode)
                 .background(MaterialTheme.colorScheme.surface)
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .combinedClickable(
+                    onClick = { if (state.currentValue != SwipeReveal.Closed) close() else onClick() },
+                    onLongClick = onLongClick,
+                )
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -328,6 +365,7 @@ private fun InboxRow(
             confirmButton = {
                 TextButton(onClick = {
                     showArchiveConfirm = false
+                    close()
                     onArchive()
                 }) { Text("Archive") }
             },
@@ -343,6 +381,7 @@ private fun InboxRow(
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
+                    close()
                     onDelete()
                 }) { Text("Delete") }
             },
