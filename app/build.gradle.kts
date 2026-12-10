@@ -97,6 +97,22 @@ android {
     }
 }
 
+// Robolectric otherwise downloads its android-all jar from Maven Central at
+// test time, which fails in CI when Central rate-limits (HTTP 429). Resolve
+// it through Gradle instead (cached with the rest of the build) and run
+// Robolectric offline against that copy.
+val robolectricAndroidAll: Configuration by configurations.creating { isTransitive = false }
+val robolectricJarsDir = layout.buildDirectory.dir("robolectric-jars")
+val prepareRobolectricJars by tasks.registering(Sync::class) {
+    from(robolectricAndroidAll)
+    into(robolectricJarsDir)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJarsDir.get().asFile.absolutePath)
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
@@ -163,6 +179,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.robolectric)
+    robolectricAndroidAll(libs.robolectric.android.all)
     testImplementation(libs.androidx.test.core)
 
     androidTestImplementation(platform(libs.compose.bom))

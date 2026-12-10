@@ -26,6 +26,8 @@ junit5                 = "5.10.2"
 mockk                  = "1.13.11"
 mockwebserver          = "4.12.0"
 robolectric            = "4.16"
+# android-all jar Robolectric 4.16 loads for targetSdk 36; bump together with robolectric.
+robolectric-android-all = "16-robolectric-13921718-i7"
 androidx-test-core     = "1.6.1"
 espresso               = "3.6.1"
 wear-compose           = "1.4.0"
@@ -87,6 +89,7 @@ junit5-jupiter                = { module = "org.junit.jupiter:junit-jupiter",   
 mockk                         = { module = "io.mockk:mockk",                              version.ref = "mockk" }
 mockwebserver                 = { module = "com.squareup.okhttp3:mockwebserver",          version.ref = "mockwebserver" }
 robolectric                   = { module = "org.robolectric:robolectric",                 version.ref = "robolectric" }
+robolectric-android-all       = { module = "org.robolectric:android-all-instrumented",    version.ref = "robolectric-android-all" }
 androidx-test-core             = { module = "androidx.test:core",                         version.ref = "androidx-test-core" }
 androidx-espresso-core         = { module = "androidx.test.espresso:espresso-core",       version.ref = "espresso" }
 compose-ui-test-junit4          = { module = "androidx.compose.ui:ui-test-junit4" }
